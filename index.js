@@ -57,6 +57,10 @@ const argv = yargs
     description: 'Include specified zones',
     type: 'array'
   })
+  .option('separate_ocean_zones', {
+    description: 'When merging zones that share a timekeeping method, keep each Etc/GMT ocean band as its own feature instead of unioning it into a land zone',
+    type: 'boolean'
+  })
   .option('skip_1970_zones', {
     description: 'Skip creation of zones that are the same since 1970',
     type: 'boolean'
@@ -946,6 +950,10 @@ function getOceanZoneGeom (zone) {
 }
 
 function makeDerivedTimezoneBoundariesWithOceans (strategy, callback) {
+  if (argv.separate_ocean_zones) {
+    console.log('Keeping ocean zones separate from merged land zones')
+    return callback()
+  }
   const cfg = (
     strategy === '1970'
       ? {
@@ -1343,7 +1351,7 @@ function combineAndWriteZones (callback) {
         writer: regular1970Writer
       })
       add1970orNowZoneToWriter({
-        filename: getFinal1970TzOutputFilename({ id: tzid, withOceans: true }),
+        filename: getFinal1970TzOutputFilename({ id: tzid, withOceans: !argv.separate_ocean_zones }),
         tzid,
         writer: ocean1970Writer
       })
@@ -1357,7 +1365,7 @@ function combineAndWriteZones (callback) {
         writer: regularNowWriter
       })
       add1970orNowZoneToWriter({
-        filename: getFinalNowTzOutputFilename({ id: tzid, withOceans: true }),
+        filename: getFinalNowTzOutputFilename({ id: tzid, withOceans: !argv.separate_ocean_zones }),
         tzid,
         writer: oceanNowWriter
       })
@@ -1372,13 +1380,13 @@ function combineAndWriteZones (callback) {
     const stringified = JSON.stringify(feature)
     oceanWriter.add(stringified)
 
-    // skip any ocean zones that were merged into other 1970 zones (if doing 1970 zones)
-    if (!argv.skip_1970_zones && !boundary.hasAlikeIn1970) {
+    // Merged ocean bands are already part of a land zone. With --separate_ocean_zones
+    // every band stays its own feature.
+    if (!argv.skip_1970_zones && (argv.separate_ocean_zones || !boundary.hasAlikeIn1970)) {
       ocean1970Writer.add(stringified)
     }
 
-    // skip any ocean zones that were merged into other now zones (if doing now zones)
-    if (!argv.skip_now_zones && !boundary.hasAlikeInNow) {
+    if (!argv.skip_now_zones && (argv.separate_ocean_zones || !boundary.hasAlikeInNow)) {
       oceanNowWriter.add(stringified)
     }
   })
@@ -1740,6 +1748,19 @@ function writeCombinedZoneLookup (product, cfg, withOceans, cb) {
     Object.keys(cfgToWrite).forEach(zone => {
       cfgToWrite[zone] = cfgToWrite[zone].filter(tzid => tzid.indexOf('Etc/GMT') === -1)
     })
+  } else if (argv.separate_ocean_zones) {
+    const separated = {}
+    Object.keys(cfgToWrite).forEach(zone => {
+      const members = cfgToWrite[zone].filter(tzid => tzid.indexOf('Etc/GMT') === -1)
+      if (members.length === 0) return
+      const key = zone.indexOf('Etc/GMT') === -1 ? zone : members[0]
+      separated[key] = members
+    })
+    oceanZones.forEach(oceanZone => {
+      separated[oceanZone.tzid] = [oceanZone.tzid]
+    })
+    Object.keys(cfgToWrite).forEach(zone => delete cfgToWrite[zone])
+    Object.assign(cfgToWrite, separated)
   }
   fs.writeFile(
     path.join(

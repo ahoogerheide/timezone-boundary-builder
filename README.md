@@ -209,6 +209,7 @@ node --max-old-space-size=8192 index.js --downloads_dir ./downloads2 --dist_dir 
   + `--downloads_dir` - The directory to save raw downloaded files to. (Defualts to `./downloads`)
   + `--excluded_zones` - A list of timezone identifiers to exclude when building.
   + `--included_zones` - An allow-list of timezone identifiers to only include when building. (if excluded zones are provided, those will be removed from this list)
+  + `--separate_ocean_zones` - When merging zones that share a timekeeping method, keep each `Etc/GMT` ocean band as its own feature instead of unioning it into a land zone. Land zones are still merged with each other. Applies to the 1970 and now with-oceans outputs.
   + `--skip_1970_zones` - Skips the building of zones with the same timekeeping method since 1970.
   + `--skip_now_zones` - Skips the building of zones with the same timekeeping method since the time when the script is ran.
   + `--skip_analyze_diffs` - Skips analyzing differences between the current output and the previous release,
