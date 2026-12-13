@@ -1716,7 +1716,7 @@ function assembleAndZipInputData (callback) {
   asynclib.series(
     [
       // remove previous folder
-      cb => fs.rm(tempInputFilesDir, { recursive: true, force: true }, cb),
+      cb => fs.rm(tempInputFilesDir, { recursive: true }, cb),
       // create it again
       cb => fs.mkdir(tempInputFilesDir, cb),
       // copy necessary files
