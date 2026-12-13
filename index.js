@@ -53,6 +53,11 @@ const argv = yargs
     description: 'Exclude specified zones',
     type: 'array'
   })
+  .option('zone_concurrency_limit', {
+    description: 'Limit the number of zones handled at once',
+    type: 'number',
+    default: Infinity
+  })
   .option('included_zones', {
     description: 'Include specified zones',
     type: 'array'
@@ -101,6 +106,18 @@ const downloadsDir = path.resolve(argv.downloads_dir)
 const distDir = path.resolve(argv.dist_dir)
 const workingDir = path.resolve(argv.working_dir)
 const osmDownloadDir = path.join(workingDir, 'osm-downloads')
+
+if (argv.zone_concurrency_limit !== Infinity && (!Number.isInteger(argv.zone_concurrency_limit) || argv.zone_concurrency_limit < 1)) {
+  console.error('--zone_concurrency_limit must be an integer greater than or equal to 1')
+  process.exit(1)
+}
+
+// Maximum number of zones handled at once. Each one holds a JSTS copy much larger than the GeoJSON on disk.
+const zoneConcurrencyLimit = argv.zone_concurrency_limit
+
+function readJson (filename) {
+  return JSON.parse(fs.readFileSync(filename, 'utf8'))
+}
 
 let includedZones = []
 let excludedZones = []
@@ -703,17 +720,17 @@ function getSourceDownloadName (id) {
 function getDataSource (source) {
   let geoJson
   if (source.source === 'overpass') {
-    geoJson = require(getSourceDownloadName(source.id))
+    geoJson = readJson(getSourceDownloadName(source.id))
   } else if (source.source === 'manual-polygon') {
     geoJson = polygon(source.data).geometry
   } else if (source.source === 'manual-multipolygon') {
     geoJson = multiPolygon(source.data).geometry
   } else if (source.source === 'final') {
-    geoJson = require(getFinalTzOutputFilename(source.id))
+    geoJson = readJson(getFinalTzOutputFilename(source.id))
   } else if (source.source === 'final1970') {
-    geoJson = require(getFinal1970TzOutputFilename(source))
+    geoJson = readJson(getFinal1970TzOutputFilename(source))
   } else if (source.source === 'finalNow') {
-    geoJson = require(getFinalNowTzOutputFilename(source))
+    geoJson = readJson(getFinalNowTzOutputFilename(source))
   } else {
     const err = new Error('unknown source: ' + source.source)
     throw err
@@ -795,8 +812,9 @@ function makeTimezoneBoundaries (callback) {
   })
 
   tzBoundaryCache.init(() => {
-    asynclib.each(
+    asynclib.eachLimit(
       Object.keys(zoneCfg),
+      zoneConcurrencyLimit,
       (tzid, cb) => {
         buildingProgress.beginTask(`makeTimezoneBoundary for ${tzid}`, true)
 
@@ -896,8 +914,9 @@ function makeDerivedTimezoneBoundaries (strategy, callback) {
   })
 
   tzBoundaryCache.init(() => {
-    asynclib.each(
+    asynclib.eachLimit(
       Object.keys(cfg.derivedZoneConfig),
+      zoneConcurrencyLimit,
       (tzid, cb) => {
         const message = `${cfg.progressStatsUpdatePrefix} ${tzid}`
         buildingProgress.beginTask(message, true)
@@ -977,8 +996,9 @@ function makeDerivedTimezoneBoundariesWithOceans (strategy, callback) {
   })
 
   tzBoundaryCache.init(() => {
-    asynclib.each(
+    asynclib.eachLimit(
       Object.keys(cfg.derivedZoneConfig),
+      zoneConcurrencyLimit,
       (tzid, cb) => {
         const message = `${cfg.progressStatsUpdatePrefix} ${tzid}`
         buildingProgress.beginTask(message, true)
@@ -1078,8 +1098,9 @@ function validateTimezoneBoundaries (callback) {
       }
     }
 
-    asynclib.each(
+    asynclib.eachLimit(
       validationCalcs,
+      zoneConcurrencyLimit,
       ({ tzid, compareTzid }, validationCb) => {
         const allowedOverlapBounds = expectedZoneOverlaps[`${tzid}-${compareTzid}`] || expectedZoneOverlaps[`${compareTzid}-${tzid}`]
         validationCache.calculate({
@@ -1211,6 +1232,30 @@ function validateTimezoneBoundaries (callback) {
 }
 
 let oceanZoneBoundaries
+const zoneLongitudeSpan = {}
+
+function longitudeSpan (tzid) {
+  if (zoneLongitudeSpan[tzid]) return zoneLongitudeSpan[tzid]
+  let minX = Infinity
+  let maxX = -Infinity
+  if (finalZones[tzid]) {
+    const env = finalZones[tzid].getEnvelopeInternal()
+    minX = env.getMinX()
+    maxX = env.getMaxX()
+  } else {
+    const walk = coords => {
+      if (typeof coords[0] === 'number') {
+        if (coords[0] < minX) minX = coords[0]
+        if (coords[0] > maxX) maxX = coords[0]
+        return
+      }
+      for (let i = 0; i < coords.length; i++) walk(coords[i])
+    }
+    walk(readJson(getFinalTzOutputFilename(tzid)).coordinates)
+  }
+  zoneLongitudeSpan[tzid] = { minX, maxX }
+  return zoneLongitudeSpan[tzid]
+}
 
 function oceanZoneHasAlikeZone (zoneCfgObj, oceanTzid) {
   const zoneCfgs = Object.keys(zoneCfgObj)
@@ -1243,8 +1288,9 @@ function calculateOceans (callback) {
   })
 
   oceanBoundaryCache.init(() => {
-    asynclib.map(
+    asynclib.mapLimit(
       oceanZones,
+      zoneConcurrencyLimit,
       (oceanZone, zoneCb) => {
         oceanProgress.beginTask(oceanZone.tzid, true)
         const geoJson = polygon([[
@@ -1259,11 +1305,8 @@ function calculateOceans (callback) {
 
         // filter zones to those that have bounds that apply
         const tzsInBounds = zones.filter(tzid => {
-          const zoneEnvelope = finalZones[tzid].getEnvelopeInternal()
-          return !(
-            zoneEnvelope.getMaxX() < oceanZone.left ||
-            zoneEnvelope.getMinX() > oceanZone.right
-          )
+          const span = longitudeSpan(tzid)
+          return !(span.maxX < oceanZone.left || span.minX > oceanZone.right)
         })
 
         oceanBoundaryCache.calculate({
@@ -1271,7 +1314,8 @@ function calculateOceans (callback) {
           calculateFn: calculateCb => {
             // diff against applicable zones
             tzsInBounds.forEach(finalZone => {
-              oceanGeom = debugGeo('diff', oceanGeom, finalZones[finalZone])
+              const landGeom = finalZones[finalZone] || getDataSource({ source: 'final', id: finalZone })
+              oceanGeom = debugGeo('diff', oceanGeom, landGeom)
             })
 
             calculateCb(null, {
@@ -1301,7 +1345,7 @@ function add1970orNowZoneToWriter ({
   const feature = {
     type: 'Feature',
     properties: { tzid },
-    geometry: require(filename)
+    geometry: readJson(filename)
   }
   const stringified = JSON.stringify(feature)
   writer.add(stringified)
@@ -1329,7 +1373,7 @@ function combineAndWriteZones (callback) {
     const feature = {
       type: 'Feature',
       properties: { tzid: zoneName },
-      geometry: geomToGeoJson(finalZones[zoneName])
+      geometry: readJson(getFinalTzOutputFilename(zoneName))
     }
     const stringified = JSON.stringify(feature)
     regularWriter.add(stringified)
@@ -1578,8 +1622,9 @@ function analyzeChangesFromLastRelease (cb) {
   })
 
   analysisCache.init(() => {
-    asynclib.each(
+    asynclib.eachLimit(
       zoneNames,
+      zoneConcurrencyLimit,
       (zoneName, zoneCb) => {
         analysisCache.calculate({
           cacheKey: `${lastReleaseName}-${zoneName}-${getZoneGeomHash(zoneName)}`,
@@ -1802,11 +1847,11 @@ const autoScript = {
   }],
   validateZones: ['createZones', function (results, cb) {
     overallProgress.beginTask('Validating timezone boundaries')
-    loadFinalZonesIntoMemory()
     if (argv.skip_validation) {
       console.warn('WARNING: Skipping validation!')
       cb()
     } else {
+      loadFinalZonesIntoMemory()
       validateTimezoneBoundaries(cb)
     }
   }],
@@ -1819,7 +1864,7 @@ const autoScript = {
     overallProgress.beginTask('Creating 1970 timezone boundaries')
     makeDerivedTimezoneBoundaries('1970', cb)
   }],
-  createNowZones: ['validateZones', (results, cb) => {
+  createNowZones: ['validateZones', 'create1970Zones', (results, cb) => {
     if (argv.skip_now_zones) {
       overallProgress.beginTask('WARNING: Skipping creation of now zones!')
       cb()
@@ -1828,7 +1873,7 @@ const autoScript = {
     overallProgress.beginTask('Creating now timezone boundaries')
     makeDerivedTimezoneBoundaries('now', cb)
   }],
-  calculateOceans: ['validateZones', function (results, cb) {
+  calculateOceans: ['createNowZones', function (results, cb) {
     overallProgress.beginTask('Calculating ocean boundaries')
     calculateOceans(cb)
   }],
@@ -1841,7 +1886,7 @@ const autoScript = {
     overallProgress.beginTask('Creating 1970 timezone boundaries')
     makeDerivedTimezoneBoundariesWithOceans('1970', cb)
   }],
-  createNowZonesWithOceans: ['calculateOceans', 'createNowZones', (results, cb) => {
+  createNowZonesWithOceans: ['calculateOceans', 'createNowZones', 'create1970ZonesWithOceans', (results, cb) => {
     if (argv.skip_now_zones) {
       overallProgress.beginTask('WARNING: Skipping creation of now zones with oceans!')
       cb()
