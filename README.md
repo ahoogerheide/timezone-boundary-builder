@@ -208,7 +208,7 @@ node --max-old-space-size=8192 index.js --downloads_dir ./downloads2 --dist_dir 
   + `--dist_dir` - The directory to save release files to. (Defualts to `./dist`)
   + `--downloads_dir` - The directory to save raw downloaded files to. (Defualts to `./downloads`)
   + `--excluded_zones` - A list of timezone identifiers to exclude when building.
-  + `--geometry_concurrency_limit` - Maximum number of polygon operations to run at once. Defaults to 1.
+  + `--zone_concurrency_limit` - Limit the number of zones handled at once.
   + `--included_zones` - An allow-list of timezone identifiers to only include when building. (if excluded zones are provided, those will be removed from this list)
   + `--skip_1970_zones` - Skips the building of zones with the same timekeeping method since 1970.
   + `--skip_now_zones` - Skips the building of zones with the same timekeeping method since the time when the script is ran.

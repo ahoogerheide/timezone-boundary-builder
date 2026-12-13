@@ -53,10 +53,10 @@ const argv = yargs
     description: 'Exclude specified zones',
     type: 'array'
   })
-  .option('geometry_concurrency_limit', {
-    description: 'Maximum number of polygon operations to run at once',
+  .option('zone_concurrency_limit', {
+    description: 'Limit the number of zones handled at once',
     type: 'number',
-    default: 1
+    default: Infinity
   })
   .option('included_zones', {
     description: 'Include specified zones',
@@ -107,13 +107,13 @@ const distDir = path.resolve(argv.dist_dir)
 const workingDir = path.resolve(argv.working_dir)
 const osmDownloadDir = path.join(workingDir, 'osm-downloads')
 
-if (!Number.isInteger(argv.geometry_concurrency_limit) || argv.geometry_concurrency_limit < 1) {
-  console.error('--geometry_concurrency_limit must be an integer greater than or equal to 1')
+if (argv.zone_concurrency_limit !== Infinity && (!Number.isInteger(argv.zone_concurrency_limit) || argv.zone_concurrency_limit < 1)) {
+  console.error('--zone_concurrency_limit must be an integer greater than or equal to 1')
   process.exit(1)
 }
 
-// Maximum number of polygon operations allowed at once. Each one holds a JSTS copy much larger than the GeoJSON on disk.
-const geometryConcurrencyLimit = argv.geometry_concurrency_limit
+// Maximum number of zones handled at once. Each one holds a JSTS copy much larger than the GeoJSON on disk.
+const zoneConcurrencyLimit = argv.zone_concurrency_limit
 
 function readJson (filename) {
   return JSON.parse(fs.readFileSync(filename, 'utf8'))
@@ -814,7 +814,7 @@ function makeTimezoneBoundaries (callback) {
   tzBoundaryCache.init(() => {
     asynclib.eachLimit(
       Object.keys(zoneCfg),
-      geometryConcurrencyLimit,
+      zoneConcurrencyLimit,
       (tzid, cb) => {
         buildingProgress.beginTask(`makeTimezoneBoundary for ${tzid}`, true)
 
@@ -916,7 +916,7 @@ function makeDerivedTimezoneBoundaries (strategy, callback) {
   tzBoundaryCache.init(() => {
     asynclib.eachLimit(
       Object.keys(cfg.derivedZoneConfig),
-      geometryConcurrencyLimit,
+      zoneConcurrencyLimit,
       (tzid, cb) => {
         const message = `${cfg.progressStatsUpdatePrefix} ${tzid}`
         buildingProgress.beginTask(message, true)
@@ -998,7 +998,7 @@ function makeDerivedTimezoneBoundariesWithOceans (strategy, callback) {
   tzBoundaryCache.init(() => {
     asynclib.eachLimit(
       Object.keys(cfg.derivedZoneConfig),
-      geometryConcurrencyLimit,
+      zoneConcurrencyLimit,
       (tzid, cb) => {
         const message = `${cfg.progressStatsUpdatePrefix} ${tzid}`
         buildingProgress.beginTask(message, true)
@@ -1100,7 +1100,7 @@ function validateTimezoneBoundaries (callback) {
 
     asynclib.eachLimit(
       validationCalcs,
-      geometryConcurrencyLimit,
+      zoneConcurrencyLimit,
       ({ tzid, compareTzid }, validationCb) => {
         const allowedOverlapBounds = expectedZoneOverlaps[`${tzid}-${compareTzid}`] || expectedZoneOverlaps[`${compareTzid}-${tzid}`]
         validationCache.calculate({
@@ -1290,7 +1290,7 @@ function calculateOceans (callback) {
   oceanBoundaryCache.init(() => {
     asynclib.mapLimit(
       oceanZones,
-      geometryConcurrencyLimit,
+      zoneConcurrencyLimit,
       (oceanZone, zoneCb) => {
         oceanProgress.beginTask(oceanZone.tzid, true)
         const geoJson = polygon([[
@@ -1624,7 +1624,7 @@ function analyzeChangesFromLastRelease (cb) {
   analysisCache.init(() => {
     asynclib.eachLimit(
       zoneNames,
-      geometryConcurrencyLimit,
+      zoneConcurrencyLimit,
       (zoneName, zoneCb) => {
         analysisCache.calculate({
           cacheKey: `${lastReleaseName}-${zoneName}-${getZoneGeomHash(zoneName)}`,
