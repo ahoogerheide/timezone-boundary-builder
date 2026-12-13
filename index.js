@@ -53,6 +53,11 @@ const argv = yargs
     description: 'Exclude specified zones',
     type: 'array'
   })
+  .option('geometry_concurrency_limit', {
+    description: 'Maximum number of polygon operations to run at once',
+    type: 'number',
+    default: 1
+  })
   .option('included_zones', {
     description: 'Include specified zones',
     type: 'array'
@@ -102,8 +107,13 @@ const distDir = path.resolve(argv.dist_dir)
 const workingDir = path.resolve(argv.working_dir)
 const osmDownloadDir = path.join(workingDir, 'osm-downloads')
 
+if (!Number.isInteger(argv.geometry_concurrency_limit) || argv.geometry_concurrency_limit < 1) {
+  console.error('--geometry_concurrency_limit must be an integer greater than or equal to 1')
+  process.exit(1)
+}
+
 // Maximum number of polygon operations allowed at once. Each one holds a JSTS copy much larger than the GeoJSON on disk.
-const geometryConcurrencyLimit = 1
+const geometryConcurrencyLimit = argv.geometry_concurrency_limit
 
 function readJson (filename) {
   return JSON.parse(fs.readFileSync(filename, 'utf8'))
